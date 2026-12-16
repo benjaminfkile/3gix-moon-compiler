@@ -9,7 +9,8 @@
 //!
 //! - [`heights`]: the LOLA gridded elevation file and its checks.
 //! - [`wac`]: the camera's map files, their labels, and their lattice.
-//! - [`brightness`]: albedo, bands, resampling, and the fill.
+//! - [`caps`]: the laser altimeter's polar albedo files and their labels.
+//! - [`brightness`]: albedo, bands, resampling, the caps, and the fill.
 //! - [`cut`]: the deterministic, resumable, streaming cutter of one kind,
 //!   and the finish that writes the manifest of both.
 //! - [`synth`]: a synthetic world in both raw formats, for tests and timing.
@@ -18,6 +19,7 @@
 #![warn(missing_docs)]
 
 pub mod brightness;
+pub mod caps;
 pub mod cut;
 pub mod heights;
 pub mod synth;
