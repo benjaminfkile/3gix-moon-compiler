@@ -34,10 +34,12 @@
 //!   of [`HEIGHT_STEP`] (half meters): `value * 0.5` meters.
 //! - **Brightness**: three planes of N^2 `u16` LE, the albedo of the long
 //!   (600 to 700 nm), middle (500 to 600 nm), and short (400 to 500 nm)
-//!   band in steps of 1/65535, then one plane of N^2 `u8`, the measured
-//!   share: at level 0, 255 where the sample was measured and 0 where it was
-//!   filled; at coarser levels the mean of the four below, so the share of
-//!   the area that was measured, in 255ths.
+//!   band in steps of 1/65535, then one plane of N^2 `u8`, the valid byte:
+//!   at level 0, 255 ([`MEASURED`]) where the camera's maps measured the
+//!   sample, 128 ([`SCALED`]) where the value is the laser albedo of the
+//!   polar files scaled to the camera's level, and 0 ([`FILLED`]) where
+//!   neither measured and the value was filled; at coarser levels the mean
+//!   of the four below, rounded half up.
 //!
 //! Everything is little-endian. Readers work in the stored values (the
 //! coarser levels' mean of four is integer arithmetic on them). The
@@ -71,10 +73,14 @@ pub const MAX_INDEX: u32 = (1 << 24) - 1;
 /// The largest stored band value: albedo 1.
 pub const ALBEDO_ONE: u16 = u16::MAX;
 
-/// The measured share of a sample that was measured.
+/// The valid byte of a sample that the camera's maps measured.
 pub const MEASURED: u8 = 255;
 
-/// The measured share of a sample that was filled.
+/// The valid byte of a sample whose value is the laser albedo of the
+/// polar files, scaled to the camera's level and colour.
+pub const SCALED: u8 = 128;
+
+/// The valid byte of a sample that neither source measured, filled.
 pub const FILLED: u8 = 0;
 
 /// The kind of a tile.
@@ -82,7 +88,7 @@ pub const FILLED: u8 = 0;
 pub enum Kind {
     /// Heights above the reference ball.
     Heights,
-    /// Albedo in three bands and the measured share.
+    /// Albedo in three bands and the valid byte.
     Brightness,
 }
 
@@ -143,7 +149,7 @@ pub fn albedo_value(a: f64) -> u16 {
 pub struct Bright {
     /// Albedo of the long, middle, and short band, steps of 1/65535.
     pub band: [u16; 3],
-    /// The measured share, [`MEASURED`] or [`FILLED`] at level 0.
+    /// The valid byte: [`MEASURED`], [`SCALED`], or [`FILLED`] at level 0.
     pub measured: u8,
 }
 

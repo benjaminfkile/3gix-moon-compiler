@@ -5,7 +5,9 @@
 //! of [`moon_tiles::tile`]. [`cut`] writes one kind's tiles and its entries
 //! file (`heights.entries` or `brightness.entries`); [`finish`] reads the
 //! entries of both kinds and writes the manifest of section 5.1
-//! (`manifest.bin`, the core library's encoder) and `summary.json`.
+//! (`manifest.bin`, the core library's encoder) and `summary.json` (with
+//! the factors of the caps when the brightness cut left them in
+//! [`crate::brightness::FACTORS_FILE`]).
 //!
 //! # Streaming
 //!
@@ -19,7 +21,7 @@
 //! # Determinism and resuming
 //!
 //! Every tile is a pure function of the rows, and the entries, the manifest,
-//! and the summary are pure functions of the tiles, so every run on every
+//! and the summary are pure functions of the tiles (and the factors), so every run on every
 //! machine writes the same bytes. Threads only compress tiles of one row
 //! side by side; the results are gathered in column order. A tile whose file
 //! already exists with the SHA-256 of the bytes it should have is not written
@@ -32,6 +34,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::brightness::{read_factors, Factors};
 use gx_core::manifest::{self, Entry, Manifest};
 use gx_core::sha256::{sha256, to_hex, DIGEST_LEN};
 use moon_tiles::grid::{mean4_i16, mean4_u16, mean4_u8};
@@ -451,7 +454,7 @@ pub struct LevelSummary {
 }
 
 /// What [`finish`] wrote.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FinishReport {
     /// Per kind and level counts, heights first, finest first.
     pub levels: Vec<LevelSummary>,
@@ -465,6 +468,9 @@ pub struct FinishReport {
     pub manifest_bytes: u64,
     /// SHA-256 of the manifest.
     pub manifest_hash: [u8; DIGEST_LEN],
+    /// The factors of the caps when the brightness was cut with polar
+    /// files ([`crate::brightness::FACTORS_FILE`]).
+    pub cap_factors: Option<Factors>,
 }
 
 impl FinishReport {
@@ -486,6 +492,15 @@ impl FinishReport {
         s.push_str(&format!("  \"distinctTiles\": {},\n", self.distinct));
         s.push_str(&format!("  \"tileBytes\": {},\n", self.bytes));
         s.push_str(&format!("  \"manifestBytes\": {},\n", self.manifest_bytes));
+        if let Some(f) = &self.cap_factors {
+            let band = |f: &[f64; 3]| format!("[{:?}, {:?}, {:?}]", f[0], f[1], f[2]);
+            s.push_str(&format!(
+                "  \"capFactors\": {{ \"bands\": [\"long\", \"middle\", \"short\"], \
+                 \"north\": {}, \"south\": {} }},\n",
+                band(&f[0]),
+                band(&f[1])
+            ));
+        }
         s.push_str(&format!(
             "  \"manifestHash\": \"{}\"\n}}\n",
             to_hex(&self.manifest_hash)
@@ -543,6 +558,7 @@ pub fn finish(out: &Path) -> Result<FinishReport, CutError> {
         bytes,
         manifest_bytes: mbytes.len() as u64,
         manifest_hash: manifest::manifest_hash(&mbytes),
+        cap_factors: read_factors(out).map_err(|e| CutError::Entries(e.0))?,
     };
     write_atomic(&out.join(SUMMARY_FILE), report.summary_json().as_bytes())?;
     Ok(report)

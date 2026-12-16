@@ -149,8 +149,8 @@ pub fn bicubic_height<S: TileSource + ?Sized>(
     Ok(catmull_rom(rows, ty))
 }
 
-/// The albedo of the long, middle, and short band (0 to 1) and the measured
-/// share (0 to 1) at latitude `lat` and longitude `lon` (radians) on
+/// The albedo of the long, middle, and short band (0 to 1) and the valid
+/// byte divided by 255 (0 to 1) at latitude `lat` and longitude `lon` (radians) on
 /// `level`, interpolated bilinearly from the 2 x 2 samples around the point.
 pub fn bilinear_bright<S: TileSource + ?Sized>(
     grid: &Grid,

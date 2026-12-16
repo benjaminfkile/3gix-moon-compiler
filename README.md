@@ -22,14 +22,17 @@ This repository holds no data. The tiles are cut on your machine from the public
 
 **Brightness.** The LROC wide angle camera's Hapke-normalised mosaic (PDS data set LRO-L-LROC-5-RDR-V1.0), files `WAC_HAPKE_{415NM,566NM,604NM,643NM,689NM}_E350{N,S}{0450,1350,2250,3150}.IMG`: forty files, five filters by eight tiles of 70 degrees of latitude (0 to 70 north or south) by 90 degrees of longitude. Each has a PDS3 label at the start (`LABEL_RECORDS` records of `RECORD_BYTES` bytes; one record of 27,360 bytes in the published files), then `LINES` lines of `LINE_SAMPLES` 32 bit little-endian floats (5321 by 6840 at 76 samples per degree), equirectangular. Values are reflectance (I/F) at incidence 60, emission 0, and phase 60 degrees; the bit patterns `FF7FFFFB` to `FF7FFFFF` are null or saturated.
 
-**Coordinates.** The frame's z is the pole and its x the prime meridian; the system module sets the frame by the IAU rotation elements. Both data sets are given in the mean Earth / polar axis frame, which differs from the IAU frame by less than the data's spacing, so latitude and longitude are used as they are.
+**Brightness of the caps.** NASA LRO LOLA gridded albedo of the polar regions (PDS data set LRO-L-LOLA-4-GDR-V1.0, product family `LDAM`; method: Lemelin and others 2016), `LDAM_50N_1000M_FLOAT.IMG` and `LDAM_50S_1000M_FLOAT.IMG`, each with a separate label (`.LBL`) beside it: 2532 lines of 2532 32 bit little-endian floats with no header (25,644,096 bytes, checked against the label), polar stereographic on the ball of radius 1,737,400 m, 1,000 m per sample at the pole, centered on the pole, covering latitudes 50 to 90. The value is the surface's normal albedo at the laser's wavelength (1,064 nm), without unit. The label names no missing value: a value that is not finite or not above 0 is not measured.
 
-**Sources and credit.** Both data sets are public domain as works of the United States government, published through NASA's Planetary Data System.
+**Coordinates.** The frame's z is the pole and its x the prime meridian; the system module sets the frame by the IAU rotation elements. All three data sets are given in the mean Earth / polar axis frame, which differs from the IAU frame by less than the data's spacing, so latitude and longitude are used as they are.
+
+**Sources and credit.** All three data sets are public domain as works of the United States government, published through NASA's Planetary Data System.
 
 - LOLA: Smith, D. E., et al., Lunar Orbiter Laser Altimeter gridded data records, LRO-L-LOLA-4-GDR-V1.0, NASA Planetary Data System. Credit: NASA / LRO LOLA science team (NASA Goddard Space Flight Center).
+- LOLA polar albedo: Lemelin, M., et al. (2016), High-resolution mapping and analysis of the lunar polar regions with the Lunar Orbiter Laser Altimeter albedo, and Smith, D. E., et al., LRO-L-LOLA-4-GDR-V1.0, NASA Planetary Data System. Credit: NASA / LRO LOLA science team.
 - LROC WAC: Sato, H., et al. (2014), Resolved Hapke parameter maps of the Moon, Journal of Geophysical Research: Planets 119, and Robinson, M. S., et al., LRO-L-LROC-5-RDR-V1.0, NASA Planetary Data System. Credit: NASA / GSFC / Arizona State University.
 
-Keep both credit lines with anything built from the tiles.
+Keep the credit lines with anything built from the tiles.
 
 ## Tile format
 
@@ -48,7 +51,7 @@ The full definition is in the module docs of `moon-tiles` (`grid` and `tile`). I
   | 5 | 1/4 deg | 1 x 2 |
 
   1538 tiles of each kind, 3076 in all.
-- **Two kinds in one pyramid and one manifest.** Heights: `i16`, half meters above the 1,737,400 m ball (the raw data's own step). Brightness: three `u16` per sample, the albedo of the long (600 to 700 nm), middle (500 to 600 nm), and short (400 to 500 nm) band in steps of 1/65535, stored as three planes, then a `u8` plane, the measured share: 255 where the sample was measured, 0 where it was filled; at coarser levels the mean of the four below (the share of the area measured, in 255ths).
+- **Two kinds in one pyramid and one manifest.** Heights: `i16`, half meters above the 1,737,400 m ball (the raw data's own step). Brightness: three `u16` per sample, the albedo of the long (600 to 700 nm), middle (500 to 600 nm), and short (400 to 500 nm) band in steps of 1/65535, stored as three planes, then a `u8` plane, the valid byte: 255 where the camera measured the sample, 128 where the value comes from the laser albedo of the polar files (scaled, see below), 0 where neither measured and the value was filled; at coarser levels the mean of the four below, rounded half up.
 - **Bytes.** One zstd frame (level 9) of: `"3GMN"`, version `u16` 1, level `u8`, kind `u8` (0 heights, 1 brightness), row `u32`, col `u32`, then the samples, north row first, west column first. Everything little-endian. The tile side follows from the length.
 - **Id.** `(kind << 56) | (level << 48) | (row << 24) | col`.
 
@@ -60,31 +63,33 @@ Angles in the API are radians. `Grid::position`, `Grid::bicubic_tiles`, and `Gri
 - **Albedo.** A surface that a renderer lights as an even (Lambert) reflector shows the measured brightness at the maps' geometry when its albedo is the reflectance divided by the cosine of 60 degrees, so albedo = 2 times the value, clamped to 0 and 1. This is exact only at that geometry: the real surface is not an even reflector, and at other angles it is shown brighter or darker than it is.
 - **Bands.** Long: the mean of the 604, 643, and 689 nm maps. Middle: 566 nm. Short: 415 nm. A map sample counts as measured only when all five maps measured it.
 - **Resampling.** The 76 per degree maps go onto the 128 per degree grid bilinearly between measured samples; a grid sample with an unmeasured neighbor is marked filled.
-- **The fill.** Beyond the maps (past about 70 degrees of latitude) and wherever a sample is not measured, the brightness is filled and marked filled: for now with the mean of the measured samples of the nearest measured grid row within 10 degrees of longitude (the sample's own row first, then the northern of two at the same distance), in integer arithmetic on the stored values. A measured source for the caps is added later; the fill is one function, `BrightnessSource::fill`.
-- **Cost.** The brightness cut resamples every row twice (once to learn where the measured samples are, keeping one bit per grid sample, about 133 MB for the full grid; once to cut) and reads the maps a few lines at a time.
+- **The caps** (with `--caps DIR`). Where the camera did not measure and the laser did (everything beyond 70 degrees, and gaps between 50 and 70), the brightness is the laser albedo, bilinear between measured samples, times one factor per band and per pole, and the valid byte is 128. The factor makes the two sources agree where both measured: over the grid samples of that half of the globe from 60 to 70 degrees of latitude where both measured, the mean of the camera's albedo in the band divided by the mean of the laser albedo over the same samples, each sample weighted by the cosine of its latitude. **The laser measures at one wavelength (1,064 nm) and straight down, while the camera's values are for other wavelengths and another geometry, so in the caps the pattern is measured and the level and colour are fitted.** To avoid a visible step at 70 degrees, where both measured from 68 to 70 degrees the albedo goes from the camera's value to the scaled laser value, linear in latitude (valid byte 255). The six factors are printed by the cut and kept in `summary.json`.
+- **Where a polar sample is.** Read from each label: `MAP_PROJECTION_TYPE` (`POLAR STEREOGRAPHIC`), `CENTER_LATITUDE` (90 or -90), `CENTER_LONGITUDE`, `MAP_SCALE` and `A_AXIS_RADIUS` (with their units, meters or kilometers), `LINE_PROJECTION_OFFSET`, `SAMPLE_PROJECTION_OFFSET`, `LINES`, `LINE_SAMPLES`. By the PDS polar stereographic definition, north: `x = 2R tan(pi/4 - lat/2) sin(lon - lon0)`, `y = -2R tan(pi/4 - lat/2) cos(lon - lon0)`; south: `x = 2R tan(pi/4 + lat/2) sin(lon - lon0)`, `y = 2R tan(pi/4 + lat/2) cos(lon - lon0)`; one-based line `LINE_PROJECTION_OFFSET - y / MAP_SCALE + 1` and sample `SAMPLE_PROJECTION_OFFSET + x / MAP_SCALE + 1`. So lines run down the image and samples to the right; in the north file longitude 0 points toward the bottom of the image and 90 east toward the right, in the south file longitude 0 toward the top and 90 east toward the right; the pole is at the image's center.
+- **The fill.** Where neither source measured (and everywhere beyond the maps without `--caps`), the brightness is filled with valid byte 0: the mean of the measured samples (of either source) of the nearest measured grid row within 10 degrees of longitude (the sample's own row first, then the northern of two at the same distance), in integer arithmetic on the stored values. The fill is one function, `BrightnessSource::fill`.
+- **Cost.** The brightness cut resamples every row twice (once to learn where the measured samples are and to fit the factors, keeping one bit per grid sample, about 133 MB for the full grid; once to cut) and reads the maps a few lines at a time. The polar files are held in memory (about 26 MB each).
 
 ## Commands
 
 ```sh
 cargo build --release -p moon-tiler
 target/release/moon-tiler heights LDEM_128.IMG out
-target/release/moon-tiler brightness WAC_DIR out
+target/release/moon-tiler brightness WAC_DIR out --caps LDAM_DIR
 target/release/moon-tiler finish out
 GX_HUB_URL=... GX_API_KEY=... target/release/moon-tiler upload out
 ```
 
 - `heights FILE OUT` checks the file's length (2 x 23040 x 46080 bytes) and cuts the heights pyramid into `OUT/tiles/heights/{level}/{row}/{col}.3gmn`, writing `OUT/heights.entries`.
-- `brightness DIR OUT` opens the forty map files in `DIR`, checks every label and length, and cuts the brightness pyramid into `OUT/tiles/brightness/...`, writing `OUT/brightness.entries`.
-- `finish OUT` reads both entries files and writes `OUT/manifest.bin` (the source manifest, `client-compute.md` section 5.1) and `OUT/summary.json` (tiles and bytes per kind and level, the manifest hash), and prints the manifest hash.
+- `brightness DIR OUT [--caps CAPS]` opens the forty map files in `DIR` (and with `--caps` the two polar files and their labels in `CAPS`), checks every label and length, prints the six factors of the caps (written to `OUT/caps.factors` for the summary), and cuts the brightness pyramid into `OUT/tiles/brightness/...`, writing `OUT/brightness.entries`.
+- `finish OUT` reads both entries files and writes `OUT/manifest.bin` (the source manifest, `client-compute.md` section 5.1) and `OUT/summary.json` (tiles and bytes per kind and level, the manifest hash, and `capFactors` when the brightness was cut with `--caps`), and prints the manifest hash.
 - `upload OUT`: for each tile in the manifest, read it, check it against the manifest, then `HEAD /source/{hash}` and `PUT /source/{hash}` unless the hub already has it; then the manifest with `PUT /source-manifest` unless `HEAD /source-manifest/{hash}` says it is stored. The key needs the admin capability. See `.env.example`.
-- `heights` and `brightness` take `--threads N` (the output does not depend on it) and `--grid ROWSxCOLSxTILE` for another grid. `synth DIR ROWS TILE RES` writes a synthetic world (`DIR/heights.img`, `ROWS x 2 ROWS`, and forty map files at `RES` samples per degree in `DIR/wac`) for timing.
+- `heights` and `brightness` take `--threads N` (the output does not depend on it) and `--grid ROWSxCOLSxTILE` for another grid. `synth DIR ROWS TILE RES` writes a synthetic world (`DIR/heights.img`, `ROWS x 2 ROWS`, forty map files at `RES` samples per degree in `DIR/wac`, and two small polar files in `DIR/caps`) for timing. Without `--caps` the brightness cut is the camera and the fill alone, and `caps.factors` is removed.
 
 The cut is deterministic (the same files give the same bytes on every run, machine, and thread count) and resumable (tiles already on disk with the right hash are not rewritten). Each kind streams: one row of tiles at a time, and at most two rows of tiles per level in memory.
 
-**Timing** (synthetic world, release build, a 10 core container): `synth /tmp/w 2880 960 9.6`, then `heights ... --grid 2880x5760x960` 0.29 s and `brightness ... --grid 2880x5760x960` 1.35 s for 26 tiles each (levels 0 to 2). The test world of `tests/world.rs` (360 x 720, tiles of 120) cuts both kinds in 0.1 s. The full grid has not been cut here.
+**Timing** (synthetic world, release build, a 10 core container): `synth /tmp/w 2880 960 9.6`, then `heights ... --grid 2880x5760x960` 0.29 s and `brightness ... --grid 2880x5760x960` 1.35 s for 26 tiles each (levels 0 to 2); measured again with the caps in place: `brightness /tmp/w/wac OUT --grid 2880x5760x960` 1.52 s, and with `--caps /tmp/w/caps` (90 x 90 polar files) 1.75 s. The test world of `tests/world.rs` (360 x 720, tiles of 120) cuts both kinds in 0.1 s. The full grid has not been cut here.
 
 ## Checks
 
 `sh scripts/ci.sh`: format, clippy, the zstd pin, the WebAssembly builds, the digest under Node, the tests, and no em or en dashes. It prints `ci ok`.
 
-`crates/moon-tiler/tests/world.rs` writes a synthetic world in both raw formats (with null and saturated samples and a block no map measured), cuts it, and checks every sample of every tile of both kinds against an independent computation from the definitions (resampling, albedo, bands, the fill by searching rows outward, the mean of four), the manifest, the same bytes on 1 and 3 threads, resuming, and the checks on the raw files. `tests/upload.rs` uploads to a stand-in hub.
+`crates/moon-tiler/tests/world.rs` writes a synthetic world in all three raw formats (with null and saturated samples, blocks no map measured, and a block of each polar file not measured), cuts it with and without the polar files, and checks every sample of every tile of both kinds against an independent computation from the definitions (resampling, albedo, bands, the polar projection, the factors, the blend, the valid byte, the fill by searching rows outward, the mean of four), the factors in the summary, the manifest, the same bytes on 1 and 3 threads, resuming, and the checks on the raw files. `tests/upload.rs` uploads to a stand-in hub.

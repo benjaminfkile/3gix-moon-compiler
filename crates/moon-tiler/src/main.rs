@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! moon-tiler heights <LDEM file> <out dir> [--grid ROWSxCOLSxTILE] [--threads N]
-//! moon-tiler brightness <map dir> <out dir> [--grid ROWSxCOLSxTILE] [--threads N]
+//! moon-tiler brightness <map dir> <out dir> [--caps DIR] [--grid ROWSxCOLSxTILE] [--threads N]
 //! moon-tiler finish <out dir>
 //! moon-tiler upload <out dir>
 //! moon-tiler synth <dir> <rows> <tile> <map samples per degree>
@@ -11,7 +11,9 @@
 //!
 //! `heights` cuts the heights pyramid and writes `heights.entries`;
 //! `brightness` cuts the brightness pyramid from the forty map files in the
-//! directory and writes `brightness.entries`; `finish` writes the manifest
+//! directory (and, with `--caps`, the two polar albedo files and their
+//! labels in that directory) and writes `brightness.entries`, printing the
+//! six factors of the caps and keeping them for the summary; `finish` writes the manifest
 //! of both and the summary. The grid is [`moon_tiles::Grid::MOON`] unless
 //! `--grid` names another. `upload` reads `GX_HUB_URL` and `GX_API_KEY`
 //! from the environment. `synth` writes a synthetic world into a directory:
@@ -23,7 +25,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use gx_core::sha256::to_hex;
-use moon_tiler::brightness::BrightnessSource;
+use moon_tiler::brightness::{write_factors, BrightnessSource};
 use moon_tiler::cut::{cut, finish, CutOptions, CutReport};
 use moon_tiler::heights::HeightsFile;
 use moon_tiler::synth;
@@ -32,7 +34,7 @@ use moon_tiles::Grid;
 
 const USAGE: &str = "usage:
   moon-tiler heights <LDEM file> <out dir> [--grid ROWSxCOLSxTILE] [--threads N]
-  moon-tiler brightness <map dir> <out dir> [--grid ROWSxCOLSxTILE] [--threads N]
+  moon-tiler brightness <map dir> <out dir> [--caps DIR] [--grid ROWSxCOLSxTILE] [--threads N]
   moon-tiler finish <out dir>
   moon-tiler upload <out dir>
   moon-tiler synth <dir> <rows> <tile> <map samples per degree>";
@@ -98,7 +100,12 @@ fn run(args: &[String]) -> Result<(), String> {
             synth::write_heights(&dir.join("heights.img"), grid).map_err(|e| e.to_string())?;
             synth::write_wac(&dir.join("wac"), synth::WacShape { res })
                 .map_err(|e| e.to_string())?;
-            println!("synth: {rows} x {} heights and the maps written", 2 * rows);
+            synth::write_caps(&dir.join("caps"), synth::CapShape::TEST)
+                .map_err(|e| e.to_string())?;
+            println!(
+                "synth: {rows} x {} heights, the maps, and the polar files written",
+                2 * rows
+            );
             Ok(())
         }
         _ => Err(USAGE.into()),
@@ -108,6 +115,7 @@ fn run(args: &[String]) -> Result<(), String> {
 fn run_cut(kind: &str, args: &[String]) -> Result<(), String> {
     let mut positional = Vec::new();
     let mut grid = Grid::MOON;
+    let mut caps: Option<PathBuf> = None;
     let mut opts = CutOptions {
         progress: true,
         ..CutOptions::default()
@@ -126,6 +134,9 @@ fn run_cut(kind: &str, args: &[String]) -> Result<(), String> {
                 };
                 grid = Grid::new(r, c, t).ok_or_else(|| format!("--grid: {v} is not a grid"))?;
             }
+            "--caps" if kind == "brightness" => {
+                caps = Some(PathBuf::from(it.next().ok_or(USAGE)?));
+            }
             "--threads" => {
                 let v = it.next().ok_or(USAGE)?;
                 opts.threads = v.parse().map_err(|_| format!("--threads: {v}"))?;
@@ -142,7 +153,17 @@ fn run_cut(kind: &str, args: &[String]) -> Result<(), String> {
         let mut f = HeightsFile::open(&src, grid).map_err(|e| e.to_string())?;
         cut(&mut f, grid, &out, opts)
     } else {
-        let mut s = BrightnessSource::open(&src, grid).map_err(|e| e.to_string())?;
+        let mut s = BrightnessSource::open_with_caps(&src, caps.as_deref(), grid)
+            .map_err(|e| e.to_string())?;
+        if let Some(f) = s.factors() {
+            for (pole, f) in ["north", "south"].iter().zip(&f) {
+                println!(
+                    "brightness: {pole} cap factors: long {:?}, middle {:?}, short {:?}",
+                    f[0], f[1], f[2]
+                );
+            }
+        }
+        write_factors(&out, s.factors().as_ref()).map_err(|e| e.to_string())?;
         cut(&mut s, grid, &out, opts)
     }
     .map_err(|e| e.to_string())?;
