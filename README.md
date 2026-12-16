@@ -1,5 +1,90 @@
 # 3gix-moon-compiler
 
-A 3GIX compiler that builds the surface of one frame from measured heights and measured brightness, and the tool that cuts its source data into tiles. See the 3GIXHub architecture docs and `docs/build/gas-light/plan.md` there.
+A 3GIX compiler that builds the surface of one frame from measured heights and measured brightness, and the tool that cuts its source data into tiles. See the 3GIXHub architecture docs (`client-compute.md` section 5, source tiles and manifests) and `docs/build/gas-light/plan.md` there.
 
-This repository holds no data.
+The frame is the Moon's (frame 10 of the system module's registry; the layer config will name it). This repository holds the tile format and the tiler; the module that builds the frame's surface from the tiles comes next. Compilers are allowed to know what things are: this one knows it cuts the Moon. Nothing it emits says so.
+
+This repository holds no data. The tiles are cut on your machine from the public data sets below and stored on your hub; the tests write and cut a small synthetic world.
+
+## Crates
+
+| Crate | What it is |
+|---|---|
+| `crates/moon-tiles` | The tile format, shared by the tiler and the module to come: grid geometry, tile bytes and ids of both kinds, nearest sample, bicubic interpolation of heights, and bilinear interpolation of brightness across tile edges. Builds for `wasm32-unknown-unknown`. |
+| `crates/moon-tiler` | The native command that reads the raw data, cuts it into tiles, finishes the manifest, and uploads to a hub. |
+| `tools/tiles-wasm-check` | The determinism digest of `moon-tiles` as a WebAssembly export, run under Node by `scripts/ci.sh`. |
+
+`gx-core` comes from GitHub, pinned by revision (`4e59fa36bb1ac15d4acdcff1b1519cc6c31e740a`, the head of the core library's `grunt` branch when this workspace was made). The zstd crates are locked exactly as the core library locks them (`zstd` 0.14.0, `zstd-safe` 8.0.0, `zstd-sys` 2.1.0+zstd.1.5.7), and `scripts/ci.sh` checks that. The toolchain is pinned in `rust-toolchain.toml` (1.99.0).
+
+## The data
+
+**Heights.** NASA LRO LOLA gridded elevation, the 128 samples per degree global map `LDEM_128.IMG` (PDS data set LRO-L-LOLA-4-GDR-V1.0): 23040 lines of 46080 samples, 16 bit signed little-endian integers, no header (the label is a separate file), simple cylindrical, the first line at 90 degrees north, the first sample at longitude 0 going east, the height in meters the value times 0.5 above a ball of radius 1,737,400 m, no missing value.
+
+**Brightness.** The LROC wide angle camera's Hapke-normalised mosaic (PDS data set LRO-L-LROC-5-RDR-V1.0), files `WAC_HAPKE_{415NM,566NM,604NM,643NM,689NM}_E350{N,S}{0450,1350,2250,3150}.IMG`: forty files, five filters by eight tiles of 70 degrees of latitude (0 to 70 north or south) by 90 degrees of longitude. Each has a PDS3 label at the start (`LABEL_RECORDS` records of `RECORD_BYTES` bytes; one record of 27,360 bytes in the published files), then `LINES` lines of `LINE_SAMPLES` 32 bit little-endian floats (5321 by 6840 at 76 samples per degree), equirectangular. Values are reflectance (I/F) at incidence 60, emission 0, and phase 60 degrees; the bit patterns `FF7FFFFB` to `FF7FFFFF` are null or saturated.
+
+**Coordinates.** The frame's z is the pole and its x the prime meridian; the system module sets the frame by the IAU rotation elements. Both data sets are given in the mean Earth / polar axis frame, which differs from the IAU frame by less than the data's spacing, so latitude and longitude are used as they are.
+
+**Sources and credit.** Both data sets are public domain as works of the United States government, published through NASA's Planetary Data System.
+
+- LOLA: Smith, D. E., et al., Lunar Orbiter Laser Altimeter gridded data records, LRO-L-LOLA-4-GDR-V1.0, NASA Planetary Data System. Credit: NASA / LRO LOLA science team (NASA Goddard Space Flight Center).
+- LROC WAC: Sato, H., et al. (2014), Resolved Hapke parameter maps of the Moon, Journal of Geophysical Research: Planets 119, and Robinson, M. S., et al., LRO-L-LROC-5-RDR-V1.0, NASA Planetary Data System. Credit: NASA / GSFC / Arizona State University.
+
+Keep both credit lines with anything built from the tiles.
+
+## Tile format
+
+The full definition is in the module docs of `moon-tiles` (`grid` and `tile`). In short:
+
+- **Grid.** Equirectangular in latitude and longitude on the reference ball (radius 1,737,400 m), cell centered, 128 samples per degree: data row `r` (first row northernmost) is centered on latitude `90 deg - (r + 1/2) s`, data column `c` on longitude `(c + 1/2) s` east, `s = 1/128 degree`; 23040 rows by 46080 columns (`Grid::MOON`). This is the LOLA file's grid, so heights are copied, not resampled.
+- **Levels.** Level 0 has the data's spacing; level `k` has `2^k` times it, each sample the mean of the 2 x 2 below in integer arithmetic (heights rounded half away from zero, brightness half up). Columns past 360 degrees wrap; rows past the south pole repeat the last row that touches the globe. Tiles are 960 x 960 samples (7.5 degrees at level 0). Levels run to 5, the first that covers the globe in at most 2 x 1 tiles:
+
+  | Level | Spacing | Tiles (rows x cols) |
+  |---|---|---|
+  | 0 | 1/128 deg (237 m at the equator) | 24 x 48 |
+  | 1 | 1/64 deg | 12 x 24 |
+  | 2 | 1/32 deg | 6 x 12 |
+  | 3 | 1/16 deg | 3 x 6 |
+  | 4 | 1/8 deg | 2 x 3 |
+  | 5 | 1/4 deg | 1 x 2 |
+
+  1538 tiles of each kind, 3076 in all.
+- **Two kinds in one pyramid and one manifest.** Heights: `i16`, half meters above the 1,737,400 m ball (the raw data's own step). Brightness: three `u16` per sample, the albedo of the long (600 to 700 nm), middle (500 to 600 nm), and short (400 to 500 nm) band in steps of 1/65535, stored as three planes, then a `u8` plane, the measured share: 255 where the sample was measured, 0 where it was filled; at coarser levels the mean of the four below (the share of the area measured, in 255ths).
+- **Bytes.** One zstd frame (level 9) of: `"3GMN"`, version `u16` 1, level `u8`, kind `u8` (0 heights, 1 brightness), row `u32`, col `u32`, then the samples, north row first, west column first. Everything little-endian. The tile side follows from the length.
+- **Id.** `(kind << 56) | (level << 48) | (row << 24) | col`.
+
+Angles in the API are radians. `Grid::position`, `Grid::bicubic_tiles`, and `Grid::tiles_for_region` say where a point falls and which tiles it needs; `nearest_height`, `bicubic_height`, `nearest_bright`, and `bilinear_bright` read tiles the caller supplies. Only `+`, `-`, `*`, `/`, and `floor` are used, so native code and WebAssembly agree bit for bit; `scripts/ci.sh` proves it with a digest over encoding, decoding, and interpolation of tiles of both kinds, natively and under Node.
+
+## From the camera's maps to brightness tiles
+
+- **Where a map sample is.** Read from each label: `MAP_RESOLUTION`, `LINE_PROJECTION_OFFSET`, `SAMPLE_PROJECTION_OFFSET`, `CENTER_LATITUDE` (must be 0), `CENTER_LONGITUDE`, by the labels' own definition (the center of the upper left pixel is line and sample (1, 1); the offsets run from it to the projection origin, positive to the right and below). In the published northern files the first line is centered half a sample north of 70 degrees and the last half a sample north of the equator. All forty files must lie on one lattice at one resolution.
+- **Albedo.** A surface that a renderer lights as an even (Lambert) reflector shows the measured brightness at the maps' geometry when its albedo is the reflectance divided by the cosine of 60 degrees, so albedo = 2 times the value, clamped to 0 and 1. This is exact only at that geometry: the real surface is not an even reflector, and at other angles it is shown brighter or darker than it is.
+- **Bands.** Long: the mean of the 604, 643, and 689 nm maps. Middle: 566 nm. Short: 415 nm. A map sample counts as measured only when all five maps measured it.
+- **Resampling.** The 76 per degree maps go onto the 128 per degree grid bilinearly between measured samples; a grid sample with an unmeasured neighbor is marked filled.
+- **The fill.** Beyond the maps (past about 70 degrees of latitude) and wherever a sample is not measured, the brightness is filled and marked filled: for now with the mean of the measured samples of the nearest measured grid row within 10 degrees of longitude (the sample's own row first, then the northern of two at the same distance), in integer arithmetic on the stored values. A measured source for the caps is added later; the fill is one function, `BrightnessSource::fill`.
+- **Cost.** The brightness cut resamples every row twice (once to learn where the measured samples are, keeping one bit per grid sample, about 133 MB for the full grid; once to cut) and reads the maps a few lines at a time.
+
+## Commands
+
+```sh
+cargo build --release -p moon-tiler
+target/release/moon-tiler heights LDEM_128.IMG out
+target/release/moon-tiler brightness WAC_DIR out
+target/release/moon-tiler finish out
+GX_HUB_URL=... GX_API_KEY=... target/release/moon-tiler upload out
+```
+
+- `heights FILE OUT` checks the file's length (2 x 23040 x 46080 bytes) and cuts the heights pyramid into `OUT/tiles/heights/{level}/{row}/{col}.3gmn`, writing `OUT/heights.entries`.
+- `brightness DIR OUT` opens the forty map files in `DIR`, checks every label and length, and cuts the brightness pyramid into `OUT/tiles/brightness/...`, writing `OUT/brightness.entries`.
+- `finish OUT` reads both entries files and writes `OUT/manifest.bin` (the source manifest, `client-compute.md` section 5.1) and `OUT/summary.json` (tiles and bytes per kind and level, the manifest hash), and prints the manifest hash.
+- `upload OUT`: for each tile in the manifest, read it, check it against the manifest, then `HEAD /source/{hash}` and `PUT /source/{hash}` unless the hub already has it; then the manifest with `PUT /source-manifest` unless `HEAD /source-manifest/{hash}` says it is stored. The key needs the admin capability. See `.env.example`.
+- `heights` and `brightness` take `--threads N` (the output does not depend on it) and `--grid ROWSxCOLSxTILE` for another grid. `synth DIR ROWS TILE RES` writes a synthetic world (`DIR/heights.img`, `ROWS x 2 ROWS`, and forty map files at `RES` samples per degree in `DIR/wac`) for timing.
+
+The cut is deterministic (the same files give the same bytes on every run, machine, and thread count) and resumable (tiles already on disk with the right hash are not rewritten). Each kind streams: one row of tiles at a time, and at most two rows of tiles per level in memory.
+
+**Timing** (synthetic world, release build, a 10 core container): `synth /tmp/w 2880 960 9.6`, then `heights ... --grid 2880x5760x960` 0.29 s and `brightness ... --grid 2880x5760x960` 1.35 s for 26 tiles each (levels 0 to 2). The test world of `tests/world.rs` (360 x 720, tiles of 120) cuts both kinds in 0.1 s. The full grid has not been cut here.
+
+## Checks
+
+`sh scripts/ci.sh`: format, clippy, the zstd pin, the WebAssembly builds, the digest under Node, the tests, and no em or en dashes. It prints `ci ok`.
+
+`crates/moon-tiler/tests/world.rs` writes a synthetic world in both raw formats (with null and saturated samples and a block no map measured), cuts it, and checks every sample of every tile of both kinds against an independent computation from the definitions (resampling, albedo, bands, the fill by searching rows outward, the mean of four), the manifest, the same bytes on 1 and 3 threads, resuming, and the checks on the raw files. `tests/upload.rs` uploads to a stand-in hub.
