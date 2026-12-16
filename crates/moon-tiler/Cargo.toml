@@ -1,0 +1,19 @@
+[package]
+name = "moon-tiler"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "Cuts measured heights and measured brightness of the Moon into the moon tile pyramid and uploads it to a hub as a source set."
+
+[lib]
+name = "moon_tiler"
+path = "src/lib.rs"
+
+[[bin]]
+name = "moon-tiler"
+path = "src/main.rs"
+
+[dependencies]
+moon-tiles = { path = "../moon-tiles" }
+gx-core = { workspace = true }
+ureq = { version = "3", default-features = false, features = ["rustls"] }

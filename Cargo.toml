@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+members = ["crates/moon-tiles", "crates/moon-tiler", "tools/tiles-wasm-check"]
+
+[workspace.package]
+edition = "2021"
+publish = false
+
+[workspace.dependencies]
+# Pinned by revision of the core library's `grunt` branch. Without default
+# features: the library's own C ABI and wasm-bindgen exports would bring
+# imports into a module (core docs/modules.md).
+gx-core = { git = "https://github.com/benjaminfkile/3gix-core", rev = "4e59fa36bb1ac15d4acdcff1b1519cc6c31e740a", default-features = false }
+# The same pin as gx-core (core docs/determinism.md): the compressed tile
+# bytes depend on the zstd crate, its bundled C library, and the level.
+zstd = "=0.14.0"
+
+# Cutting is mostly zstd compression; unoptimized, the tests would be slow.
+# Optimize dependencies in test builds.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev]
+opt-level = 2
