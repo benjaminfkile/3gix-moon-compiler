@@ -1,0 +1,95 @@
+{
+  "cases": {
+    "01-registry": {
+      "key": "registry",
+      "origin_utc_ms": 0,
+      "sha256": "7e57bc1e3d9c540188dcebfc67d5ebc01ccde9cc629d18bfba8f8dc2aa4c3be8",
+      "sources": [],
+      "why": "the empty registry"
+    },
+    "02-whole-d0": {
+      "key": "10-0-0-0-0",
+      "origin_utc_ms": 0,
+      "sha256": "f5da5d96cc50c0f7d4944eadfab74ca7c4e9148ca0677dbbf670b5e8838d86a4",
+      "sources": ["5/0/0", "5/0/1", "5/0/0", "5/0/1"],
+      "why": "the whole frame at depth 0, both tiles of each kind of the top level"
+    },
+    "03-octant-d3": {
+      "key": "10-3-4-4-4",
+      "origin_utc_ms": 0,
+      "sha256": "c6393cd9cc3108611d21db9063da7ffb1a4d2ec067377a15bf1d70d82657f219",
+      "sources": ["5/0/0", "5/0/1", "5/0/0", "5/0/1"],
+      "why": "an octant from the center to the surface, depth 3"
+    },
+    "04-interior-d6": {
+      "key": "10-6-32-32-32",
+      "origin_utc_ms": 0,
+      "sha256": "5ad1031915dcabc734f9c15caa1cd950362c262a3dc120509d47ced106ac1cf4",
+      "sources": [],
+      "why": "an interior cell at the center, the profile alone, no sources"
+    },
+    "05-basin-d8": {
+      "key": "10-8-159-128-128",
+      "origin_utc_ms": 0,
+      "sha256": "cd477eeeeafa582c3960bb4c8d4d6688f6606e5ab4bb8aef522ee158ffe98b12",
+      "sources": ["2/2/0", "2/2/11", "2/3/0", "2/3/11", "2/2/0", "2/2/11", "2/3/0", "2/3/11"],
+      "why": "the fixture basin where the frame's x axis leaves the surface, depth 8, level 2"
+    },
+    "06-ramp-d10": {
+      "key": "10-10-639-512-515",
+      "origin_utc_ms": 0,
+      "sha256": "5dd309e55fea02312e8583b9949a0c1bdfa30b9e37c1878422832f55cc551390",
+      "sources": ["0/11/0", "0/11/47", "0/11/0", "0/11/47"],
+      "why": "a cell against the edge between two tile columns at longitude 0, depth 10, level 0"
+    },
+    "07-peak-d11": {
+      "key": "10-11-1281-1029-1019",
+      "origin_utc_ms": 0,
+      "sha256": "9651a3ac63e96888b7b5d27587024690e1f0f9837eacbcece5126bbacda9b5c4",
+      "sources": ["0/12/0", "0/12/0"],
+      "why": "the cell holding the fixture peak at the deepest depth, level 0"
+    },
+    "08-pole-d9": {
+      "key": "10-9-256-256-319",
+      "origin_utc_ms": 0,
+      "sha256": "46cd7f1fdc2bea170fc25c86059685d9a0c80b3d299180f3a8481e03f64c8d65",
+      "sources": ["1/0/0", "1/0/1", "1/0/2", "1/0/3", "1/0/4", "1/0/5", "1/0/6", "1/0/7", "1/0/8", "1/0/9", "1/0/10", "1/0/11", "1/0/12", "1/0/13", "1/0/14", "1/0/15", "1/0/16", "1/0/17", "1/0/18", "1/0/19", "1/0/20", "1/0/21", "1/0/22", "1/0/23", "1/0/0", "1/0/1", "1/0/2", "1/0/3", "1/0/4", "1/0/5", "1/0/6", "1/0/7", "1/0/8", "1/0/9", "1/0/10", "1/0/11", "1/0/12", "1/0/13", "1/0/14", "1/0/15", "1/0/16", "1/0/17", "1/0/18", "1/0/19", "1/0/20", "1/0/21", "1/0/22", "1/0/23"],
+      "why": "the surface at the north pole, every longitude, depth 9"
+    },
+    "09-above-d8": {
+      "key": "10-8-170-128-128",
+      "origin_utc_ms": 0,
+      "sha256": "ab426ee2afde95652ae9315554e8b0c66a135612ea890b13a0faa9db08b2e0ff",
+      "sources": [],
+      "why": "an empty cell far above the surface, no sources"
+    },
+    "10-surface-l0": {
+      "key": "s-10-0-0-0-0",
+      "origin_utc_ms": 0,
+      "sha256": "97f65ac59fe7acd4b8988c5e80aada45ce06c8229fe19c3b52b7bde2edda4196",
+      "sources": ["5/0/0", "5/0/1", "5/0/0", "5/0/1"],
+      "why": "the surface tile of face 0 at level 0, the top level"
+    },
+    "11-surface-l8": {
+      "key": "s-10-0-8-128-128",
+      "origin_utc_ms": 0,
+      "sha256": "371c62f9ee515a7875697338e076757e9aac3f31d4bcfdc439b2d479ae12708b",
+      "sources": ["0/11/0", "0/11/47", "0/12/0", "0/12/47", "0/11/0", "0/11/47", "0/12/0", "0/12/47"],
+      "why": "a surface tile over the fixture basin at level 8, level 0 heights and its parent's"
+    },
+    "12-surface-pole": {
+      "key": "s-10-4-1-0-0",
+      "origin_utc_ms": 0,
+      "sha256": "84d37aaef224772673dbcc1923dd13f90d4b24a06da61a18b6b60ff43fe80aef",
+      "sources": ["5/0/0", "5/0/1", "5/0/0", "5/0/1"],
+      "why": "a surface tile holding the north pole, level 1"
+    },
+    "13-other-frame": {
+      "key": "3-2-1-1-1",
+      "origin_utc_ms": 0,
+      "sha256": "04c8734efa25fd839ebcda243b010568568975f70df524a9f1b09c525e7e857d",
+      "sources": [],
+      "why": "a cell of another frame: an empty section, no sources"
+    }
+  }
+}

@@ -1,0 +1,22 @@
+[package]
+name = "moon-module"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "The moon module: builds one frame's whole matter and surface tiles from the moon tile pyramid and a radial interior model."
+
+[lib]
+name = "moon_module"
+path = "src/lib.rs"
+# `cdylib` is the WebAssembly module; `rlib` is what the CLI and the tests
+# link.
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "moon-module"
+path = "src/main.rs"
+
+[dependencies]
+moon-tiles = { path = "../moon-tiles" }
+gx-core = { workspace = true }
+gx-module-guest = { workspace = true }
