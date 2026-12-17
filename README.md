@@ -1,8 +1,8 @@
 # 3gix-moon-compiler
 
-A 3GIX compiler that builds the surface of one frame from measured heights and measured brightness, and the tool that cuts its source data into tiles. See the 3GIXHub architecture docs (`client-compute.md` section 5, source tiles and manifests) and `docs/build/gas-light/plan.md` there.
+A 3GIX compiler that builds the whole matter of one frame, its cells and its surface tiles, from measured heights and measured brightness, and the tool that cuts its source data into tiles. See the 3GIXHub architecture docs (`client-compute.md` section 5, source tiles and manifests) and `docs/build/gas-light/plan.md` there.
 
-The frame is the Moon's (frame 10 of the system module's registry; the layer config will name it). This repository holds the tile format and the tiler; the module that builds the frame's surface from the tiles comes next. Compilers are allowed to know what things are: this one knows it cuts the Moon. Nothing it emits says so.
+The frame is the Moon's (frame 10 of the system module's registry; the layer config names it). This repository holds the tile format, the tiler, and the module that builds the frame from the tiles. Compilers are allowed to know what things are: this one knows it cuts the Moon. Nothing it emits says so.
 
 This repository holds no data. The tiles are cut on your machine from the public data sets below and stored on your hub; the tests write and cut a small synthetic world.
 
@@ -10,11 +10,12 @@ This repository holds no data. The tiles are cut on your machine from the public
 
 | Crate | What it is |
 |---|---|
-| `crates/moon-tiles` | The tile format, shared by the tiler and the module to come: grid geometry, tile bytes and ids of both kinds, nearest sample, bicubic interpolation of heights, and bilinear interpolation of brightness across tile edges. Builds for `wasm32-unknown-unknown`. |
+| `crates/moon-tiles` | The tile format, shared by the tiler and the module: grid geometry, tile bytes and ids of both kinds, nearest sample, bicubic interpolation of heights, and bilinear interpolation of brightness across tile edges. Builds for `wasm32-unknown-unknown`. |
 | `crates/moon-tiler` | The native command that reads the raw data, cuts it into tiles, finishes the manifest, and uploads to a hub. |
+| `crates/moon-module` | The module (WebAssembly, and a native library and command): the frame's cells and surface tiles from the tiles and an interior model. |
 | `tools/tiles-wasm-check` | The determinism digest of `moon-tiles` as a WebAssembly export, run under Node by `scripts/ci.sh`. |
 
-`gx-core` comes from GitHub, pinned by revision (`4e59fa36bb1ac15d4acdcff1b1519cc6c31e740a`, the head of the core library's `grunt` branch when this workspace was made). The zstd crates are locked exactly as the core library locks them (`zstd` 0.14.0, `zstd-safe` 8.0.0, `zstd-sys` 2.1.0+zstd.1.5.7), and `scripts/ci.sh` checks that. The toolchain is pinned in `rust-toolchain.toml` (1.99.0).
+`gx-core` and `gx-module-guest` come from GitHub, pinned by revision (`4e59fa36bb1ac15d4acdcff1b1519cc6c31e740a`, the head of the core library's `grunt` branch when this workspace was made). The zstd crates are locked exactly as the core library locks them (`zstd` 0.14.0, `zstd-safe` 8.0.0, `zstd-sys` 2.1.0+zstd.1.5.7), and `scripts/ci.sh` checks that. The toolchain is pinned in `rust-toolchain.toml` (1.99.0).
 
 ## The data
 
@@ -88,8 +89,73 @@ The cut is deterministic (the same files give the same bytes on every run, machi
 
 **Timing** (synthetic world, release build, a 10 core container): `synth /tmp/w 2880 960 9.6`, then `heights ... --grid 2880x5760x960` 0.29 s and `brightness ... --grid 2880x5760x960` 1.35 s for 26 tiles each (levels 0 to 2); measured again with the caps in place: `brightness /tmp/w/wac OUT --grid 2880x5760x960` 1.52 s, and with `--caps /tmp/w/caps` (90 x 90 polar files) 1.75 s. The test world of `tests/world.rs` (360 x 720, tiles of 120) cuts both kinds in 0.1 s. The full grid has not been cut here.
 
+## The module
+
+`crates/moon-module`, module ABI v2 (`client-compute.md` sections 4.1 and 10). One request in, one section out; the origin and the span are ignored.
+
+- **The frame record.** The layer reads one input, the record of the frame it fills (`matter-format.md` section 11), and the module fills the frame that record names at the record's `root_extent`: it holds no frame id and no frame size of its own. `gx_inputs` returns an empty list. An empty record, or a number of records other than one, is a module failure with the reason.
+- **Surface tiles** (`matter-format.md` section 10, `surface_tile.rs`), levels 0 to 12 (deeper keys are empty tiles). `radius_xy` and `radius_z` are both 1,737,400 m. A vertex's latitude and longitude are those of its direction (on a ball the normal is the direction); its height is the bicubic height of one pyramid level, the coarsest whose equatorial spacing is no larger than the tile's vertex spacing (level 5 for tile levels 0 to 2, level 0 from tile level 7). The border ring is computed the same way, and the parent heights are the same computation at the parent's level at the tile's even vertices, so they are bit for bit the parent tile's heights (level 0: the tile's own). Albedo: the brightness tiles of the tile's level, bilinear, per band, `round(255 a)`. Roughness 0.9 everywhere (`ROUGHNESS`, one constant for a rough powdery surface). Radiating temperature 270.4 K everywhere (`SURFACE_TEMPERATURE`, the system module's value for this body; a measured map is not used). `height_floor` -11,000 m (`H_MIN`): the data's lowest sample is -9,127.5 m, and every height the module reads is clamped to `H_MIN` to `H_MAX` (13,000 m), so the floor holds whatever the interpolation does; `tests/moon.rs` checks the fixture's lowest interpolated heights and a tile over its basin against it.
+- **Cells** of depth 0 to 11, resolution 32, matter format 3, each sample averaging 4 x 4 x 4 stratified points. A point is solid when its height above the ball is at or below the bicubic height there. Occupancy is a linear ramp of the height of the sample's center below the surface, twice as wide as the sample reaches along the radial direction, clamped to 0 and 1, so its 0.5 level lies on the height surface between sample centers (`tests/moon.rs` checks the crossing along lines through cells at depths 8 and 11 within a tenth of a sample). Density is the occupancy times the mean interior density at the sample's points; temperature the density-weighted mean over the solid points; radiating temperature the profile at the sub-cube's farthest radius (270.4 K wherever a sample reaches the surface). The albedo of a sample of a cell that meets the surface is the brightness at the sample center's latitude and longitude on the cell's level; samples of interior cells, which no light reaches, take 0.15 in each band. State solid, roughness 0.9, attenuation 0. Level by depth: level 5 to depth 5, then one level finer per depth, level 0 from depth 10.
+- **Max depth 11**: the first depth at which a cell's sample spacing reaches the data's spacing (237 m on the equator). With the frame's `root_extent` of 1.38992e7 m (eight times the radius) a sample is 424 m at depth 10 and 212 m at depth 11.
+- **Geodesy** (`geodesy.rs`): latitude `atan2(z, sqrt(x^2 + y^2))`, longitude `atan2(y, x)`, height `r - R`, with an inverse tangent (and an inverse sine) written out from `+`, `-`, `*`, `/`, and `sqrt`.
+- **Sources.** For a cell, the height and brightness tiles of its level that the bicubic stencil can read anywhere in the cell's latitude and longitude range (every longitude over a pole); for a surface tile, those of its level and its parent's over the box of its vertices and its parent heights' vertices, border included. Every tile of the pyramid exists: there is no presence map. A cell entirely more than 11 km below the ball lists none and is filled from the interior alone; a cell entirely more than 13 km above it lists none and is empty.
+- **Other keys.** The registry key gets the empty registry and a frame key the empty record: the module declares no frame. Cells deeper than 11, surface tiles deeper than 12, and cells and surface tiles of other frames are empty sections and empty tiles.
+- **Mass.** With the fixture tiles, the cells of depth 2 add up to 7.313e22 kg against the fixture record's 7.346e22 kg (0.45 percent low; the test requires 1 percent).
+
+### The interior
+
+Density (`interior.rs`): constant in five shells. Solid inner core to 240 km, 8,000 kg/m^3; fluid outer core to 330 km, 5,100 kg/m^3; partially molten layer to 480 km, 3,400 kg/m^3 (all three from Weber, R. C., et al. (2011), Seismic detection of the lunar core, Science 331, 309 to 312); crust 40 km thick at 2,550 kg/m^3 (Wieczorek, M. A., et al. (2013), The crust of the Moon as seen by GRAIL, Science 339, 671 to 675), continuing up to the surface wherever it is; mantle between, 3,380 kg/m^3. The mantle's density is not taken from a model: it is the one value that brings the shells over the ball to 7.346e22 kg, and it lies in the range of published mantle models.
+
+Temperature: piecewise linear in depth through 270.4 K at the surface, 900 K at 100 km, 1,300 K at 500 km, 1,650 K at the top of the partially molten layer (radius 480 km), 1,700 K at the core boundary (radius 330 km), and 1,750 K at the center; 270.4 K above the ball. The values are rounded, within the ranges of published present-day profiles (Gagnepain-Beyneix, J., et al. (2006), Physics of the Earth and Planetary Interiors 159, for the mantle; Weber et al. (2011) for the partial melt and the core), which are hundreds of kelvin wide.
+
+## Layer config
+
+The matter depends on nothing but the key, the frame record, and the tiles, so the layer runs with `usesOrigin` false and `spanSeconds` 0. It is attached to one frame alone and exclusively. Slot 0 of `inputs` is a frames slot with the system layer's record of the same frame:
+
+```json
+{
+  "module": "<sha256 of target/module/moon.wasm>",
+  "sourceManifest": "<sha256 of out/manifest.bin>",
+  "attachment": [10],
+  "exclusive": true,
+  "maxDepth": { "10": 11 },
+  "spanSeconds": 0,
+  "usesOrigin": false,
+  "inputs": [{ "layer": "system", "frames": [10] }]
+}
+```
+
+## Publishing
+
+Cut the tiles and upload them first (`moon-tiler upload` prints the manifest hash). Then
+
+```sh
+GX_HUB_URL=... GX_API_KEY=... GX_SPACE_ID=... sh scripts/publish.sh MANIFEST_SHA256
+```
+
+builds the module, uploads it (`PUT /module`, checking the returned hash), and puts layer `moon` of the space (`PUT /space/{spaceId}/layer/moon`) with the config above. `GX_FRAME_ID` chooses the frame (default 10). The key needs the admin capability. The variables come from the environment only; `.env.example` lists them.
+
+## The module locally
+
+```sh
+sh scripts/build-module.sh                      # target/module/moon.wasm, size and hash
+cargo run --release -p moon-module -- sources KEY
+cargo run --release -p moon-module -- describe KEY --fixture
+cargo run --release -p moon-module -- compile KEY --tiles out/tiles --out section.bin
+cargo run --release -p moon-module -- cell LAT_DEG LON_DEG HEIGHT_M DEPTH
+cargo run --release -p moon-module -- bench 21 KEY... --fixture
+```
+
+`--tiles` reads the tiles the tiler wrote; `--fixture` uses the synthetic fixture world. `bench` times what `gx_compile` does (decode the tiles, compile, encode, validate) and prints the median, minimum, and maximum. Every command uses the fixture's frame record (frame 10, `root_extent` 1.38992e7 m, mass 7.346e22 kg).
+
+**Timing** (release build, fixture tiles, the 10 core aarch64 build container, `target/release/moon-module bench 21 KEY... --fixture`): surface tiles `s-10-0-0-0-0` 8.05 ms median, `s-10-4-1-0-0` 8.06 ms, `s-10-2-5-10-4` 7.93 ms, `s-10-0-8-128-128` 15.69 ms, `s-10-0-12-2048-2048` 14.39 ms; all under the 50 ms median of `rendering.md` 5.2. Most of it is decoding the 960 x 960 tiles (4 tiles for the coarse keys, 8 where the tile and its parent read level 0 tiles of both kinds). The fixture's tiles compress better than the measured data, so with real tiles the decoding takes somewhat longer; not measured here, as no cut of the real data was at hand. Cells: `10-11-1281-1029-1019` 6.69 ms, `10-8-159-128-128` 30.41 ms.
+
+## Conformance
+
+`conformance/module/` holds thirteen vectors (`NAME.request.bin`, `NAME.frames.bin`, `NAME.input-list.bin`, `NAME.tiles.bin`, `NAME.inputs.bin`, `NAME.sha256`) and `index.json` saying what each covers: the registry, cells at depths 0, 3, 6 (interior), 8, 9 (the pole), 10 (a tile edge), and 11 (the peak), an empty cell above the surface, surface tiles at levels 0, 1 (the pole), and 8, and a cell of another frame. The tiles are fixture tiles (`crates/moon-module/src/fixture.rs`): real ids of the pyramid filled from made-up functions, a flat plain with a basin, a peak, and a ramp across longitude 0, so the vectors take 1.2 MB in all. `tests/conformance.rs` regenerates them and requires every file to match; `scripts/ci.sh` runs them through the built module with the core determinism harness, natively and under Node. After an intended change, run `cargo run --release -p moon-module -- conformance conformance/module` and review the diff; a changed hash is a new module hash, so the layer must be published again.
+
 ## Checks
 
-`sh scripts/ci.sh`: format, clippy, the zstd pin, the WebAssembly builds, the digest under Node, the tests, and no em or en dashes. It prints `ci ok`.
+`sh scripts/ci.sh`: format, clippy, the zstd pin, the WebAssembly builds, the module build, the digest under Node, the module determinism harness, the tests, and no em or en dashes. It prints `ci ok`.
 
 `crates/moon-tiler/tests/world.rs` writes a synthetic world in all three raw formats (with null and saturated samples, blocks no map measured, and a block of each polar file not measured), cuts it with and without the polar files, and checks every sample of every tile of both kinds against an independent computation from the definitions (resampling, albedo, bands, the polar projection, the factors, the blend, the valid byte, the fill by searching rows outward, the mean of four), the factors in the summary, the manifest, the same bytes on 1 and 3 threads, resuming, and the checks on the raw files. `tests/upload.rs` uploads to a stand-in hub.
