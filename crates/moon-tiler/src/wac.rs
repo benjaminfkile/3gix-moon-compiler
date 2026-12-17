@@ -184,13 +184,31 @@ struct MapFile {
     i0: i64,
 }
 
+/// The format's three bands from the five maps' values at one sample, in
+/// the order of [`MAPS`] (415, 566, 604, 643, 689 nm): each band takes the
+/// reflectance at its center. The long band (600 to 700 nm, center 650) is
+/// the mean of the 604, 643, and 689 nm maps, whose mean wavelength is 645
+/// nm. The middle band (500 to 600 nm) and the short band (400 to 500 nm)
+/// have one map each near them, and the reflectance rises steadily with
+/// wavelength, so each is read at its center (550 and 450 nm) from the
+/// straight line through the 415 and 566 nm maps: the 415 nm map alone
+/// would be darker than the short band's mean, the 566 nm map alone
+/// brighter than the middle band's.
+pub fn bands(v: [f64; 5]) -> [f64; 3] {
+    let slope = (v[1] - v[0]) / (566.0 - 415.0);
+    [
+        (v[2] + v[3] + v[4]) / 3.0,
+        v[0] + slope * (550.0 - 415.0),
+        v[0] + slope * (450.0 - 415.0),
+    ]
+}
+
 /// One global lattice line of the combined maps: for each sample, the
 /// albedo-ready reflectance of the three bands (long, middle, short) and
 /// whether every map measured it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SourceLine {
-    /// Reflectance of the long band (the mean of the 604, 643, and 689 nm
-    /// maps), the middle band (566 nm), and the short band (415 nm).
+    /// Reflectance of the long, middle, and short band ([`bands`]).
     pub value: Vec<[f64; 3]>,
     /// Whether all five maps measured the sample.
     pub measured: Vec<bool>,
@@ -361,7 +379,7 @@ impl Mosaic {
             let ok = v.iter().all(|x| !x.is_nan());
             measured.push(ok);
             value.push(if ok {
-                [(v[2] + v[3] + v[4]) / 3.0, v[1], v[0]]
+                bands([v[0], v[1], v[2], v[3], v[4]])
             } else {
                 [0.0; 3]
             });

@@ -164,7 +164,10 @@ fn reference_brightness(caps: bool) -> (Vec<Bright>, Option<[[f64; 3]; 2]>) {
         let v: Vec<f64> = (0..5)
             .map(|m| synth::wac_value(m, j as u32, i).map(f64::from))
             .collect::<Option<_>>()?;
-        Some([(v[2] + v[3] + v[4]) / 3.0, v[1], v[0]])
+        // Each band at its center: the long one from the three maps
+        // around 645 nm, the other two on the line through 415 and 566 nm.
+        let at = |nm: f64| v[0] * (566.0 - nm) / 151.0 + v[1] * (nm - 415.0) / 151.0;
+        Some([(v[2] + v[3] + v[4]) / 3.0, at(550.0), at(450.0)])
     };
     let lat = |r: u32| 90.0 - (f64::from(r) + 0.5) * s;
     let mut camera = vec![None::<[f64; 3]>; (rows * cols) as usize];

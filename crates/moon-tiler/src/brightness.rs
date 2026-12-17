@@ -16,8 +16,9 @@
 //! # Bands
 //!
 //! The long band (600 to 700 nm) is the mean of the 604, 643, and 689 nm
-//! maps, the middle band (500 to 600 nm) the 566 nm map, the short band
-//! (400 to 500 nm) the 415 nm map ([`crate::wac::SourceLine`]).
+//! maps; the middle band (500 to 600 nm) and the short band (400 to 500
+//! nm) are read at their centers from the line through the 415 and 566 nm
+//! maps ([`crate::wac::bands`]).
 //!
 //! # Resampling
 //!
